@@ -6,8 +6,13 @@
 <meta name="theme-color" content="#12212C">
 <meta name="robots" content="noindex, nofollow">
 <title>Panel de rendimiento</title>
-<link rel="icon" href="logo.png">
-<link rel="apple-touch-icon" href="logo.png">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Reales.PF">
+<meta name="application-name" content="Reales.PF">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -208,9 +213,10 @@ const TONO = { Bien: '#F5B5B5', Regular: '#E06262', Mal: '#A3141B', 'Sí': '#E06
 
 /* ===================== servidor y avisos ===================== */
 async function api(accion, extra) {
-  const r = await fetch(CONFIG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: S.token, accion }, extra || {})) });
+  const cred = S.sesion ? { sesion: S.sesion } : { token: S.token };
+  const r = await fetch(CONFIG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign(cred, { accion }, extra || {})) });
   const j = await r.json();
-  if (!j.ok && /caducada|no válida/i.test(j.detalle || '')) { toast('La sesión ha caducado. Vuelve a entrar para guardar.'); setTimeout(salir, 2500); }
+  if (!j.ok && (j.error === 'sesion_caducada' || /caducada|no válida/i.test(j.detalle || ''))) { toast('La sesión ha caducado. Vuelve a entrar.'); setTimeout(salir, 2500); }
   return j;
 }
 function toast(t) { let el = document.getElementById('toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; document.body.appendChild(el); } el.textContent = t; el.style.display = 'block'; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = 'none', 3200); }
@@ -291,15 +297,23 @@ function iniciarGoogle() {
   const el = $('#gbtn'); if (el) google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: 'es', width: Math.min(340, el.clientWidth || 320) });
 }
 function cargando(txt) { $('#root').innerHTML = `<div class="login" style="justify-content:center;gap:16px;text-align:center"><div class="spin"></div><p class="small">${esc(txt || 'Cargando tus datos…')}</p></div>`; }
-async function entrar(token) {
-  S.token = token; cargando();
+/* sesión guardada en el móvil (una llave que da el servidor; caduca a los 60 días) */
+const LS_SESION = 'rpf_sesion';
+function leerSesion() { try { const o = JSON.parse(localStorage.getItem(LS_SESION) || 'null'); if (o && o.llave && o.caduca > new Date().toISOString()) return o; } catch (e) {} return null; }
+function guardarSesion(o) { try { localStorage.setItem(LS_SESION, JSON.stringify(o)); } catch (e) {} }
+function borrarSesion() { try { localStorage.removeItem(LS_SESION); } catch (e) {} S.sesion = null; }
+function entrar(token) { S.token = token; S.sesion = null; return cargarDatos({ token, recordar: true }); }
+async function cargarDatos(cred) {
+  cargando();
   try {
-    const r = await fetch(CONFIG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token }) });
+    const r = await fetch(CONFIG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(cred) });
     const j = await r.json();
     if (!j.ok) {
-      if (j.error === 'sin_acceso') { google.accounts.id.disableAutoSelect(); return pantallaEntrada(`La cuenta <b>${esc(j.email)}</b> no tiene acceso. Si crees que es un error, avisa a ${esc(CONFIG.contacto)}.`); }
+      if (j.error === 'sesion_caducada') { borrarSesion(); return pantallaEntrada('Tu sesión ha caducado. Vuelve a entrar con Google.'); }
+      if (j.error === 'sin_acceso') { borrarSesion(); try { google.accounts.id.disableAutoSelect(); } catch (e) {} return pantallaEntrada(`La cuenta <b>${esc(j.email)}</b> no tiene acceso. Si crees que es un error, avisa a ${esc(CONFIG.contacto)}.`); }
       return pantallaEntrada('No se han podido cargar los datos: ' + esc(j.detalle || j.error));
     }
+    if (j.sesion && j.sesion.llave) { guardarSesion(j.sesion); S.sesion = j.sesion.llave; }
     S.resp = j; S.email = j.email; S.perfil = j.perfil; S.nombre = j.nombre || null; S.hoy = j.hoy || null;
     S.ranking = j.ranking || {}; S.tareas = j.tareas || [];
     if (j.perfil === 'staff') { S.mensAddStaff = {}; Object.entries(j.mensAdd || {}).forEach(([k, v]) => S.mensAddStaff[nameKey(k)] = v); } else S.mensAdd = j.mensAdd || [];
@@ -308,7 +322,12 @@ async function entrar(token) {
     if (j.perfil === 'staff') { S.fotos = j.fotos || {}; renderStaff(); } else { S.foto = j.foto || null; render(); }
   } catch (e) { pantallaEntrada('No hay conexión con el servidor. Inténtalo de nuevo en un momento.'); }
 }
-function salir() { try { google.accounts.id.disableAutoSelect(); } catch (e) {} location.reload(); }
+async function salir() {
+  const llave = S.sesion; borrarSesion();
+  try { if (llave) await fetch(CONFIG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ accion: 'salir', sesion: llave }) }); } catch (e) {}
+  try { google.accounts.id.disableAutoSelect(); } catch (e) {}
+  location.reload();
+}
 
 /* ===================== gráficos ===================== */
 function vbars(items, unidad) {
@@ -818,7 +837,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { const el = e.target.closest('[data-chg]'); if (!el) return; const k = el.dataset.chg; S.u[k] = ['cMc', 'pMc'].includes(k) ? Number(el.value) : el.value; rerender(); });
 document.addEventListener('input', e => { const el = e.target.closest('[data-inp]'); if (!el) return; S.u[el.dataset.inp] = el.value; const pos = el.selectionStart; rerender(); const n = document.querySelector('[data-inp="' + el.dataset.inp + '"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
 
-pantallaEntrada();
+(function inicio() { const ses = leerSesion(); if (ses) { S.sesion = ses.llave; cargarDatos({ sesion: ses.llave }); } else pantallaEntrada(); })();
 </script>
 </body>
 </html>
