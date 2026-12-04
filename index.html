@@ -137,6 +137,19 @@ table.t tr.click{cursor:pointer}
 .pcard span{font-size:12px;color:var(--muted)}
 select.sel,input.sel{height:44px;border-radius:10px;border:1px solid #CDD4DD;background:#fff;padding:0 10px;font-size:14px;width:100%}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#4A5565}
+.overlay{position:fixed;inset:0;background:rgba(20,26,34,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#fff;border-radius:22px 22px 0 0;padding:12px 20px calc(24px + env(safe-area-inset-bottom));width:100%;max-width:560px;max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.sheet>*{flex-shrink:0}
+.calb{aspect-ratio:1;border:0;border-radius:8px;font-size:13px;background:#F0F2F5}
+.calb:disabled{cursor:default}
+.toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#141A22;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:60;max-width:90%;text-align:center}
+.fase{border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:14px;border:1px solid}
+.tile{background:#F7F8FA;border-radius:14px;padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+.tile .tl{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.06em;color:#4A5565}
+.tile .tv{font-size:26px;font-weight:800}
+.chk{width:32px;height:32px;flex-shrink:0;border-radius:16px;display:flex;align-items:center;justify-content:center;border:2px solid #CDD4DD;background:#fff;color:transparent}
+.chk.on{background:#2F8A55;border-color:#2F8A55;color:#fff}
+.med{width:26px;height:26px;border-radius:13px;color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .spin{width:36px;height:36px;border:3px solid #DDE3EA;border-top-color:var(--acento);border-radius:50%;animation:sp 1s linear infinite;margin:0 auto}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (min-width:700px){ .staff main{padding:16px 28px 40px} }
@@ -152,7 +165,7 @@ document.title = CONFIG.titulo;
 /* ===================== utilidades ===================== */
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const nk = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9#%]+/g, ' ').trim();
+const nk = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9#%]+/g, ' ').trim();
 const num = v => { if (v == null || v === '') return null; if (typeof v === 'number') return isFinite(v) ? v : null; const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
 const fmt = (v, d = 0) => v == null || !isFinite(v) ? '—' : Number(v).toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmtA = v => v == null ? '—' : (Math.round(v * 10) / 10).toLocaleString('es-ES');
@@ -192,6 +205,21 @@ function parseSesion(s) {
 function mensVal(v) { const s = String(v == null ? '' : v).trim().toLowerCase(); if (!s) return null; if (s === 'no') return 'No'; if (s.startsWith('bien')) return 'Bien'; if (s.startsWith('reg')) return 'Regular'; if (s.startsWith('mal')) return 'Mal'; return 'Sí'; }
 const mensEs = v => v && v !== 'No';
 const TONO = { Bien: '#F5B5B5', Regular: '#E06262', Mal: '#A3141B', 'Sí': '#E06262' };
+
+/* ===================== servidor y avisos ===================== */
+async function api(accion, extra) {
+  const r = await fetch(CONFIG.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: S.token, accion }, extra || {})) });
+  const j = await r.json();
+  if (!j.ok && /caducada|no válida/i.test(j.detalle || '')) { toast('La sesión ha caducado. Vuelve a entrar para guardar.'); setTimeout(salir, 2500); }
+  return j;
+}
+function toast(t) { let el = document.getElementById('toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; document.body.appendChild(el); } el.textContent = t; el.style.display = 'block'; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = 'none', 3200); }
+const hoyIso = () => S.hoy || new Date().toISOString().slice(0, 10);
+const diasEntre = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+function addSet(name) {
+  if (S.perfil === 'staff') { const m = S.mensAddStaff || {}; return new Set((m[nameKey(name)] || []).map(x => x.dia)); }
+  return new Set(S.mensAdd || []);
+}
 
 /* ===================== datos ===================== */
 function datos2627(t) {
@@ -272,7 +300,9 @@ async function entrar(token) {
       if (j.error === 'sin_acceso') { google.accounts.id.disableAutoSelect(); return pantallaEntrada(`La cuenta <b>${esc(j.email)}</b> no tiene acceso. Si crees que es un error, avisa a ${esc(CONFIG.contacto)}.`); }
       return pantallaEntrada('No se han podido cargar los datos: ' + esc(j.detalle || j.error));
     }
-    S.resp = j; S.email = j.email; S.perfil = j.perfil; S.nombre = j.nombre || null;
+    S.resp = j; S.email = j.email; S.perfil = j.perfil; S.nombre = j.nombre || null; S.hoy = j.hoy || null;
+    S.ranking = j.ranking || {}; S.tareas = j.tareas || [];
+    if (j.perfil === 'staff') { S.mensAddStaff = {}; Object.entries(j.mensAdd || {}).forEach(([k, v]) => S.mensAddStaff[nameKey(k)] = v); } else S.mensAdd = j.mensAdd || [];
     S.D['2627'] = datos2627(j.t2627 || {});
     if (j.t2526) S.D['2526'] = datos2526(j.t2526);
     if (j.perfil === 'staff') { S.fotos = j.fotos || {}; renderStaff(); } else { S.foto = j.foto || null; render(); }
@@ -314,7 +344,7 @@ const seg = (act, opts, cur) => `<div class="seg">${opts.map(([v, l]) => `<butto
 const chips = (act, opts, cur) => `<div class="chips">${opts.map(([v, l]) => `<button class="chip ${String(v) === String(cur) ? 'on' : ''}" data-act="${act}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
 
 /* ===================== vistas de jugadora (también las usa el staff en la ficha) ===================== */
-function filasJugadora(name, season) { const D = S.D[season]; if (!D) return { daily: [], tests: [] }; const k = nameKey(name); return { daily: D.daily.filter(d => d.name === k), tests: D.tests.filter(t => t.name === k), D }; }
+function filasJugadora(name, season) { const D = S.D[season]; if (!D) return { daily: [], tests: [], name }; const k = nameKey(name); return { daily: D.daily.filter(d => d.name === k), tests: D.tests.filter(t => t.name === k), D, name }; }
 function porSesion(daily) { return daily.filter(d => d.rpe != null || d.esP || d.dist != null); }
 function rolTxt(d) { return (ROL[d.rol] || d.rol || '') + (d.esP && d.min != null ? ' · ' + fmt(d.min) + ' min' : ''); }
 
@@ -383,22 +413,90 @@ function mensMapa(daily) { const rank = { No: 0, 'Sí': 1, Bien: 1, Regular: 2, 
 function mensTramos(mp) { const ds = Object.keys(mp).filter(k => mensEs(mp[k])).sort(); const out = []; let cur = null; ds.forEach(d => { if (cur) { const gap = (Date.parse(d) - Date.parse(cur.fin)) / 864e5; let hueco = false; for (let k = 1; k < gap; k++) if (mp[isoAdd(cur.fin, k)] === 'No') { hueco = true; break; } if (gap <= 3 && !hueco) { cur.fin = d; cur.dias++; return; } } cur = { ini: d, fin: d, dias: 1 }; out.push(cur); }); return out; }
 function mesesDe(dates) { const ds = dates.filter(Boolean).sort(); if (!ds.length) return []; const out = []; let [y, m] = ds[0].slice(0, 7).split('-').map(Number); const [y1, m1] = ds[ds.length - 1].slice(0, 7).split('-').map(Number); while (y < y1 || (y === y1 && m <= m1)) { out.push(`${y}-${String(m).padStart(2, '0')}`); m++; if (m > 12) { m = 1; y++; } } return out; }
 const nombreMes = ym => { const [y, m] = ym.split('-').map(Number); return MESL[m - 1] + ' ' + y; };
+const FASES = { M: ['Menstruación', '#C0392B', '#FBECEC', '#F1C4C4'], F: ['Fase folicular', '#2F8A55', '#EAF4EE', '#BFDCCB'], O: ['Ovulación', '#B7791F', '#FBF3E3', '#EBD6A8'], L: ['Fase lútea', '#6B5BD2', '#EFEDFB', '#CFC8F2'] };
+function calcFase(comb) {
+  const tr = mensTramos(comb); if (!tr.length) return null;
+  const ini = tr.map(t => t.ini); const gaps = [];
+  for (let i = 1; i < ini.length; i++) { const g = diasEntre(ini[i], ini[i - 1]); if (g >= 18 && g <= 45) gaps.push(g); }
+  const len = gaps.length ? Math.round(mean(gaps)) : 28;
+  const mlen = Math.min(8, Math.max(3, Math.round(mean(tr.map(t => t.dias)) || 5)));
+  const ult = ini[ini.length - 1]; const dia = diasEntre(hoyIso(), ult) + 1;
+  if (dia < 1 || dia > len + 20) return { sinDatos: true, ult };
+  const ov = len - 14; const seg = [['M', mlen], ['F', Math.max(1, ov - 2 - mlen)], ['O', 3], ['L', Math.max(1, len - ov - 1)]];
+  const fase = dia <= mlen ? 'M' : dia <= ov - 2 ? 'F' : dia <= ov + 1 ? 'O' : 'L';
+  return { dia, len, mlen, fase, seg, proxima: isoAdd(ult, len), retraso: dia > len, propio: gaps.length > 0, ult };
+}
+function tarjetaFase(f) {
+  if (!f) return '';
+  if (f.sinDatos) return `<div class="card"><span class="lbl">Ciclo menstrual</span><p style="margin:0;font-size:14px;line-height:1.5">No hay registros recientes de regla (último inicio: ${esc(fCorta(f.ult))}). Añade los días si te ha venido y no lo marcaste en el wellness.</p></div>`;
+  const F = FASES[f.fase]; const pos = Math.min(99, (Math.min(f.dia, f.len) - 0.5) / f.len * 100);
+  const cols = f.seg.map(x => x[1] + 'fr').join(' ');
+  return `<section class="fase" style="background:${F[2]};border-color:${F[3]}">
+    <div class="row" style="align-items:flex-start"><div><div style="font-size:12px;font-weight:600;letter-spacing:.08em;color:#4A5565">CICLO MENSTRUAL</div><div style="font-size:24px;font-weight:700;color:${F[1]}">${F[0]}</div></div>
+      <div style="text-align:right"><div style="font-size:32px;font-weight:800;line-height:1">Día ${f.dia}</div><div class="small" style="margin-top:4px">de ${f.len}</div></div></div>
+    <div><div style="position:relative;height:12px;display:grid;grid-template-columns:${cols};gap:3px">${f.seg.map(([k], i) => `<span style="background:${FASES[k][1]};opacity:${k === f.fase ? 1 : .3};border-radius:${i === 0 ? '6px 2px 2px 6px' : i === 3 ? '2px 6px 6px 2px' : '2px'}"></span>`).join('')}<span style="position:absolute;left:${pos}%;top:-4px;width:4px;height:20px;border-radius:2px;background:#141A22;transform:translateX(-50%)"></span></div>
+      <div style="display:grid;grid-template-columns:${cols};gap:3px;font-size:11px;color:#4A5565;margin-top:6px">${f.seg.map(([k], i) => `<span style="${k === f.fase ? 'font-weight:700;color:' + FASES[k][1] : ''};${i === 3 ? 'text-align:right' : ''};white-space:nowrap;overflow:hidden">${['Menstr.', 'Folicular', 'Ovul.', 'Lútea'][i]}</span>`).join('')}</div></div>
+    <div class="row" style="background:rgba(255,255,255,.75);border-radius:12px;padding:12px 14px"><div><div style="font-size:11px;font-weight:600;letter-spacing:.08em;color:#4A5565">${f.retraso ? 'SE ESPERABA EL' : 'PRÓXIMA MENSTRUACIÓN'}</div><div style="font-size:20px;font-weight:700;color:#C0392B;margin-top:2px">${esc(fCorta(f.proxima))} ${f.proxima.slice(0, 4)}</div></div>
+      <span class="small" style="text-align:right;max-width:130px">Estimación con ${f.propio ? 'tu ciclo medio' : 'un ciclo de 28 días (aún no hay ciclos suficientes)'}</span></div></section>`;
+}
 function vCiclo(J) {
-  const mp = mensMapa(J.daily); const regs = Object.keys(mp);
-  if (!regs.length) return '<div class="empty">Sin registros de menstruación en el wellness.</div>';
-  const tr = mensTramos(mp); const cnt = { Bien: 0, Regular: 0, Mal: 0 }; Object.values(mp).forEach(v => { if (v in cnt) cnt[v]++; else if (v === 'Sí') cnt.Regular++; });
-  const total = cnt.Bien + cnt.Regular + cnt.Mal;
-  let h = `<div class="grid3"><div class="kpi"><b>${total}</b><span>Días en la temporada</span></div><div class="kpi"><b>${tr.length ? esc(fCorta(tr[tr.length - 1].ini)) : '—'}</b><span>Último inicio</span></div><div class="kpi"><b>${cnt.Bien} · ${cnt.Regular} · ${cnt.Mal}</b><span>Bien · Regular · Mal</span></div></div>`;
-  h += `<div class="legend">${['Bien', 'Regular', 'Mal'].map(k => `<span><i style="background:${TONO[k]}"></i>${k}</span>`).join('')}<span><i style="background:#E9EDF2"></i>Sin menstruación</span><span><i style="box-shadow:inset 0 0 0 1px #CDD4DD"></i>Sin registro</span></div>`;
-  mesesDe(J.daily.map(d => d.date)).reverse().forEach(ym => {
+  const esStaff = S.perfil === 'staff'; const actual = S.season === '2627';
+  const mp = mensMapa(J.daily); const add = actual ? addSet(J.name) : new Set();
+  const comb = Object.assign({}, mp); add.forEach(d => { if (!mensEs(comb[d])) comb[d] = 'Añ'; });
+  const regs = Object.keys(comb);
+  let h = '';
+  if (actual) h += tarjetaFase(calcFase(comb));
+  if (actual && !esStaff) h += `<button class="btn" data-act="addOpen" style="height:48px;background:#141A22;color:#fff;border-color:#141A22;font-size:15px">+ Añadir días de regla</button>`;
+  if (!regs.length) return h + '<div class="empty">Sin registros de menstruación.</div>';
+  const tr = mensTramos(comb); const cnt = { Bien: 0, Regular: 0, Mal: 0 }; Object.values(mp).forEach(v => { if (v in cnt) cnt[v]++; else if (v === 'Sí') cnt.Regular++; });
+  const total = Object.values(comb).filter(mensEs).length;
+  h += `<div class="grid3"><div class="kpi"><b>${total}</b><span>Días en la temporada</span></div><div class="kpi"><b>${tr.length ? esc(fCorta(tr[tr.length - 1].ini)) : '—'}</b><span>Último inicio</span></div><div class="kpi"><b>${cnt.Bien} · ${cnt.Regular} · ${cnt.Mal}</b><span>Bien · Reg. · Mal</span></div></div>`;
+  h += `<div class="legend">${['Bien', 'Regular', 'Mal'].map(k => `<span><i style="background:${TONO[k]}"></i>${k}</span>`).join('')}${actual ? `<span><i style="box-shadow:inset 0 0 0 2px #E06262"></i>${esStaff ? 'Añadido por la jugadora' : 'Añadido por ti'}</span>` : ''}<span><i style="background:#E9EDF2"></i>Sin regla</span><span><i style="box-shadow:inset 0 0 0 1px #CDD4DD"></i>Sin registro</span></div>`;
+  mesesDe(J.daily.map(d => d.date).concat([...add])).reverse().forEach(ym => {
     const [y, m] = ym.split('-').map(Number); const nd = new Date(Date.UTC(y, m, 0)).getUTCDate(); const first = (dow(`${ym}-01`) + 6) % 7;
     let c = `<div class="card"><h3 style="text-transform:capitalize">${esc(nombreMes(ym))}</h3><div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<b>${x}</b>`).join('')}${'<span></span>'.repeat(first)}`;
-    for (let i = 1; i <= nd; i++) { const d = `${ym}-${String(i).padStart(2, '0')}`; const v = mp[d];
-      const st = mensEs(v) ? `background:${TONO[v]};color:${v === 'Bien' ? '#7A1D1D' : '#fff'};font-weight:600` : v === 'No' ? 'background:#E9EDF2;color:#3A4555' : 'box-shadow:inset 0 0 0 1px #E3E8EE;color:#9AA5B4';
-      c += `<span style="${st}" title="${esc(fCorta(d) + ' · ' + (v ? (mensEs(v) ? 'Menstruación · ' + v : 'Sin menstruación') : 'Sin registro'))}">${i}</span>`; }
+    for (let i = 1; i <= nd; i++) { const d = `${ym}-${String(i).padStart(2, '0')}`; const v = comb[d];
+      const st = v === 'Añ' ? 'background:#fff;color:#A3141B;font-weight:700;box-shadow:inset 0 0 0 2px #E06262' : mensEs(v) ? `background:${TONO[v]};color:${v === 'Bien' ? '#7A1D1D' : '#fff'};font-weight:600` : v === 'No' ? 'background:#E9EDF2;color:#3A4555' : 'box-shadow:inset 0 0 0 1px #E3E8EE;color:#9AA5B4';
+      const t = v === 'Añ' ? 'Regla · añadido' : v ? (mensEs(v) ? 'Regla · ' + v : 'Sin regla') : 'Sin registro';
+      c += `<span style="${st}" title="${esc(fCorta(d) + ' · ' + t)}">${i}</span>`; }
     h += c + '</div></div>';
   });
   return h;
+}
+function hojaAnadir() {
+  const u = S.u; if (!u.addOpen) return '';
+  const J = filasJugadora(S.nombre, '2627'); const mp = mensMapa(J.daily); const hoy = hoyIso();
+  const meses = mesesDe([J.daily.length ? J.daily[0].date : hoy, hoy]); if (!meses.includes(u.addMes)) u.addMes = meses[meses.length - 1];
+  const iM = meses.indexOf(u.addMes); const [y, m] = u.addMes.split('-').map(Number); const nd = new Date(Date.UTC(y, m, 0)).getUTCDate(); const first = (dow(`${u.addMes}-01`) + 6) % 7;
+  const sel = new Set(u.addSel || []);
+  let cal = ''; for (let i = 1; i <= nd; i++) { const d = `${u.addMes}-${String(i).padStart(2, '0')}`; const reg = mensEs(mp[d]); const fut = d > hoy; const on = sel.has(d);
+    const st = reg ? 'background:#E06262;color:#fff;font-weight:600' : fut ? 'background:transparent;color:#C3CAD3' : on ? 'background:#fff;color:#A3141B;font-weight:700;box-shadow:inset 0 0 0 2px #E06262' : '';
+    cal += `<button class="calb" data-act="addDay" data-v="${d}" ${reg || fut ? 'disabled' : ''} aria-pressed="${on}" style="${st}">${i}</button>`; }
+  const lista = [...sel].sort();
+  return `<div class="overlay" data-act="addClose"><div class="sheet" role="dialog" aria-label="Añadir días de regla" data-act="noop">
+    <span style="align-self:center;width:40px;height:4px;border-radius:2px;background:#CDD4DD"></span>
+    <div class="row"><h2 style="margin:0;font-size:20px">Añadir días de regla</h2><button class="btn" data-act="addClose" aria-label="Cerrar" style="border:0;font-size:20px">✕</button></div>
+    <p class="small" style="margin:0">Toca los días en que tuviste la regla y no lo marcaste en el wellness (por ejemplo, fines de semana o días sin entreno). Vuelve a tocar un día para quitarlo.</p>
+    <div class="datenav"><button data-act="addMes" data-v="${meses[iM - 1]}" ${iM <= 0 ? 'disabled' : ''} aria-label="Mes anterior">‹</button><span style="text-transform:capitalize">${esc(nombreMes(u.addMes))}</span><button data-act="addMes" data-v="${meses[iM + 1]}" ${iM >= meses.length - 1 ? 'disabled' : ''} aria-label="Mes siguiente">›</button></div>
+    <div class="cal" style="gap:5px">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<b>${x}</b>`).join('')}${'<span></span>'.repeat(first)}${cal}</div>
+    <div class="legend"><span><i style="background:#E06262"></i>Ya registrado</span><span><i style="box-shadow:inset 0 0 0 2px #E06262"></i>Añadido por ti</span></div>
+    <div style="background:#F4F6F8;border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;font-weight:600;color:#4A5565">DÍAS AÑADIDOS POR TI</span>
+      ${lista.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${lista.map(d => `<button data-act="addDay" data-v="${d}" style="height:34px;padding:0 10px;border-radius:999px;border:1px solid #E06262;background:#fff;color:#A3141B;font-size:13px;font-weight:600">${esc(fCorta(d))} ✕</button>`).join('')}</div>` : '<span class="small">Ninguno todavía</span>'}</div>
+    <button class="btn" data-act="addSave" ${u.addBusy ? 'disabled' : ''} style="height:50px;background:#141A22;color:#fff;border-color:#141A22;font-size:15px">${u.addBusy ? 'Guardando…' : 'Guardar'}</button>
+    <span class="small" style="text-align:center">Tu preparadora física verá estos días marcados en el panel.</span></div></div>`;
+}
+async function guardarDias() {
+  const u = S.u; const antes = new Set(S.mensAdd || []); const ahora = new Set(u.addSel || []);
+  const add = [...ahora].filter(d => !antes.has(d)), del = [...antes].filter(d => !ahora.has(d));
+  if (!add.length && !del.length) { u.addOpen = false; return rerender(); }
+  u.addBusy = true; rerender();
+  try {
+    let j = null;
+    if (add.length) j = await api('mens_add', { dias: add });
+    if (del.length && (!j || j.ok)) j = await api('mens_del', { dias: del });
+    if (j && j.ok) { S.mensAdd = j.mensAdd || []; u.addOpen = false; toast('Guardado'); } else toast('No se ha podido guardar: ' + ((j && (j.detalle || j.error)) || 'error'));
+  } catch (e) { toast('Sin conexión. Inténtalo de nuevo.'); }
+  u.addBusy = false; rerender();
 }
 
 const TESTS = { cmj: { l: 'CMJ', u: 'cm', d: 1, alto: true }, iso: { l: 'Fuerza isométrica', u: 'N', d: 0, alto: true }, rm: { l: 'RM squat', u: 'kg', d: 1, alto: true }, ift: { l: '30-15 IFT', u: 'km/h', d: 1, alto: true }, m40: { l: '40 m', u: 's', d: 2, alto: false } };
@@ -409,7 +507,11 @@ function vTests(J) {
   const serie = J.tests.filter(t => t[u.tK] != null); const T = TESTS[u.tK];
   let h = `<div class="card"><div class="row"><h3>${esc(T.l)} (${esc(T.u)})</h3><span class="small">${T.alto ? 'Más alto = mejor' : 'Más bajo = mejor'}</span></div>${lineChart(serie.map(t => ({ v: t[u.tK], l: fCorta(t.date), txt: fmt(t[u.tK], T.d) })), { label: 'Evolución de ' + T.l })}</div>`;
   h += `<div class="list">${keys.map(k => { const s = J.tests.filter(t => t[k] != null); const a = s[s.length - 1], b = s[s.length - 2]; const dl = a && b ? a[k] - b[k] : null; const K = TESTS[k];
-    return `<button class="item" data-act="tK" data-v="${k}" style="text-align:left;${k === u.tK ? 'border:2px solid var(--acento)' : ''}"><div><div class="t1">${esc(K.l)}</div><div class="t2">${esc(fCorta(a.date))}${dl != null ? ' · ' + (dl > 0 ? '+' : dl < 0 ? '−' : '±') + fmt(Math.abs(dl), K.d) + ' ' + K.u + ' vs. anterior' : ''}</div></div><b style="font-size:20px">${fmt(a[k], K.d)} <span class="small">${esc(K.u)}</span></b></button>`; }).join('')}</div>`;
+    const R = S.season === '2627' && S.perfil !== 'staff' ? (S.ranking || {})[k] : null; const MED = ['#E7B416', '#A7B0BA', '#C68642'];
+    const rk = R ? `<div style="background:#F7F8FA;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin-top:4px"><span style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#5B6675">TOP 3 DEL EQUIPO</span>
+        ${R.top.map((n, i) => `<div style="display:flex;align-items:center;gap:10px"><span class="med" style="background:${MED[i]}">${i + 1}</span><span style="font-size:14px;font-weight:600">${esc(n)}</span></div>`).join('')}
+        ${R.pos ? `<div style="border-top:1px dashed #CDD4DD;padding-top:8px;display:flex;align-items:center;gap:10px"><span class="med" style="background:var(--acento)">${R.pos}</span><span style="flex:1;font-size:14px;font-weight:600;color:var(--acento)">Tu posición <span style="font-weight:400;color:var(--muted);font-size:13px">de ${R.de}</span></span><span class="small">Tu mejor: <b style="color:var(--ink)">${fmt(R.mejor, K.d)} ${esc(K.u)}</b></span></div>` : ''}</div>` : '';
+    return `<div class="card" style="gap:6px;${k === u.tK ? 'border:2px solid var(--acento)' : ''}"><button data-act="tK" data-v="${k}" style="border:0;background:transparent;padding:0;display:flex;justify-content:space-between;align-items:center;text-align:left;gap:12px"><div><div class="t1" style="font-size:16px;font-weight:700">${esc(K.l)}</div><div class="t2" style="font-size:12px;color:var(--muted)">${esc(fCorta(a.date))}${dl != null ? ' · ' + (dl > 0 ? '+' : dl < 0 ? '−' : '±') + fmt(Math.abs(dl), K.d) + ' ' + K.u + ' vs. anterior' : ''}</div></div><b style="font-size:22px;white-space:nowrap">${fmt(a[k], K.d)} <span class="small">${esc(K.u)}</span></b></button>${rk}</div>`; }).join('')}</div>${S.season === '2627' && S.perfil !== 'staff' && Object.keys(S.ranking || {}).length ? '<p class="small" style="margin:0">El ranking usa la mejor marca de cada jugadora en la temporada (primer equipo y filial). En 40 m, el mejor es el menor tiempo.</p>' : ''}`;
   return h;
 }
 
@@ -423,6 +525,9 @@ function vPartidos(J) {
 }
 
 const GPSM = [['dist', 'Distancia', 'm', 0], ['hsr', 'HSR', 'm', 0], ['spr', 'Sprint', 'm', 0], ['acc', 'Aceleraciones', 'n.º', 0], ['dec', 'Deceleraciones', 'n.º', 0], ['vmax', 'Vel. máx.', 'km/h', 1]];
+const GPSV = [['dist', 'DISTANCIA', 'km', 1, '#2F8A55', 'M7 20c-1.5 0-3-1.2-3-3.5S6 11 6 8a3 3 0 0 1 6 0c0 3-2 5.5-2 8.5S8.5 20 7 20zM17 16c-1.5 0-3-1.2-3-3.5S16 7 16 4a3 3 0 0 1 6 0c0 3-2 5.5-2 8.5S18.5 16 17 16z', 1000],
+  ['hsr', 'HSR', 'm', 0, '#D97706', 'M13 2L4 14h7l-1 8 9-12h-7z', 1], ['spr', 'SPRINT', 'm', 0, '#DC2626', 'M5 19l4-4M14 4c3 0 6 3 6 6l-7 7-6-6 7-7z', 1],
+  ['vmax', 'VEL. MÁXIMA', 'km/h', 1, '#2563EB', 'M12 14l4-4M4 18a9 9 0 1 1 16 0', 1], ['acc', 'ACELERACIONES', 'n.º', 0, '#2563EB', 'M3 17l6-6 4 4 8-8M15 7h6v6', 1], ['dec', 'DECELERACIONES', 'n.º', 0, '#D97706', 'M3 7l6 6 4-4 8 8M15 17h6v-6', 1]];
 function vGPS(J) {
   const u = S.u; u.gV = u.gV || 'mc'; u.gM = u.gM || 'dist';
   const G = J.daily.filter(d => d.hasGps);
@@ -438,7 +543,14 @@ function vGPS(J) {
     h += `<div class="grid3">${GPSM.map(([k, l, un, dc]) => `<button class="kpi ${k === u.gM ? 'on' : ''}" data-act="gM" data-v="${k}"><span>${l}</span><b>${k === 'vmax' ? fmt(Math.max(...rr.map(d => d.vmax || 0)), 1) : fmt(sum(rr.map(d => d[k])), 0)}</b><span>${un}</span></button>`).join('')}</div><p class="small" style="margin:-4px 0 0">Toca una variable para verla en la gráfica.</p>`;
     h += `<div class="card"><h3>${M[1]} por sesión (${M[2]})</h3>${vbars(rr.map(d => ({ v: d[u.gM], txt: fmt(d[u.gM], M[3]), l1: DIA[dow(d.date)].slice(0, 1).toUpperCase(), l2: d.esP ? 'Partido' : d.md, color: d.esP ? 'var(--partido)' : null })))}<div class="legend"><span><i style="background:var(--acento)"></i>Entreno</span><span><i style="background:var(--partido)"></i>Partido</span></div></div>`;
   } else if (u.gV === 'ses') {
-    h += `<div class="list">${G.slice().reverse().slice(0, 80).map(d => `<div class="card"><div class="row"><b>${esc(fLarga(d.date))}${d.esP ? ' · vs. ' + esc(d.rival) : ''}</b><span class="pill ${d.esP ? 's' : ''}">${esc(d.esP ? rolTxt(d) : (d.md || 'Entreno'))}</span></div>${metr(d)}</div>`).join('')}</div>`;
+    if (u.gS == null || u.gS >= G.length) u.gS = G.length - 1; const d = G[u.gS];
+    const mismos = G.filter(x => x.esP === d.esP);
+    h += `<div class="datenav"><button data-act="gS" data-v="${u.gS - 1}" ${u.gS <= 0 ? 'disabled' : ''} aria-label="Sesión anterior">‹</button><span>${esc(fLarga(d.date))} <span class="pill ${d.esP ? 's' : 't'}" style="margin-left:4px">${esc(d.esP ? 'Partido' : (d.md || 'Entreno'))}</span></span><button data-act="gS" data-v="${u.gS + 1}" ${u.gS >= G.length - 1 ? 'disabled' : ''} aria-label="Sesión siguiente">›</button></div>`;
+    h += `<section class="card" style="gap:14px;border-radius:18px"><div style="display:flex;align-items:center;gap:12px"><span style="width:44px;height:44px;border-radius:12px;background:${d.esP ? '#FDEBDD' : '#E3F2E9'};display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${d.esP ? '#C2410C' : '#2F8A55'}" stroke-width="2.2" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span>
+      <div><b style="font-size:16px">${d.esP ? 'Partido · vs. ' + esc(d.rival) : 'Sesión del día'}</b><div class="small">${esc(fLarga(d.date))} · ${esc(d.esP ? rolTxt(d) : (d.md || 'Entreno'))}</div></div></div>
+      <div class="grid2" style="gap:10px">${GPSV.map(([k, l, un, dc, col, ico, div]) => { const v = d[k] == null ? null : d[k] / div; const md = mean(mismos.map(x => x[k])); const mv = md == null ? null : md / div; const pc = v != null && mv ? Math.round((v - mv) / mv * 100) : null;
+        return `<div class="tile"><div class="tl"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="2.2" aria-hidden="true"><path d="${ico}"/></svg>${l}</div><div><span class="tv">${fmt(v, dc)}</span> <span class="small">${un}</span></div><div class="small">Tu media: ${fmt(mv, dc)}${pc != null ? ` <b style="color:${pc < 0 ? '#B45309' : '#2F8A55'}">${pc > 0 ? '+' : pc < 0 ? '−' : '±'}${Math.abs(pc)}%</b>` : ''}</div></div>`; }).join('')}</div>
+      <p class="small" style="margin:0">"Tu media" compara con tus ${d.esP ? 'partidos' : 'entrenos'} de la temporada.</p></section>`;
   } else {
     const P = partidosDe(G); if (!P.length) return h + '<div class="empty">Sin partidos con GPS.</div>';
     if (u.gP == null || u.gP >= P.length) u.gP = P.length - 1; const p = P[u.gP];
@@ -450,19 +562,49 @@ function vGPS(J) {
   return h;
 }
 
+function fotoUrl(f) { const s = String(f || '').trim(); if (!/^https:\/\//.test(s)) return ''; const m = s.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([\w-]+)/); return m ? `https://drive.google.com/thumbnail?id=${m[1]}&sz=w400` : s; }
+function vTareas() {
+  const T = S.tareas || []; const u = S.u; const hoy = hoyIso();
+  const fechas = uniq(T.map(t => t.fecha)).sort();
+  if (!fechas.length) return '<div class="card"><h3>Sin tareas</h3><p class="small" style="margin:0">Cuando tu preparadora física te asigne tareas, aparecerán aquí cada día.</p></div>';
+  if (!fechas.includes(u.tD)) u.tD = fechas.includes(hoy) ? hoy : (fechas.find(f => f >= hoy) || fechas[fechas.length - 1]);
+  const i = fechas.indexOf(u.tD); const del = T.filter(t => t.fecha === u.tD); const hechas = del.filter(t => t.hecho).length;
+  let h = `<div class="datenav"><button data-act="tD" data-v="${fechas[i - 1]}" ${i <= 0 ? 'disabled' : ''} aria-label="Día anterior">‹</button><span>${u.tD === hoy ? 'Hoy · ' : ''}${esc(fLarga(u.tD))}</span><button data-act="tD" data-v="${fechas[i + 1]}" ${i >= fechas.length - 1 ? 'disabled' : ''} aria-label="Día siguiente">›</button></div>`;
+  h += `<div class="card" style="gap:8px"><div class="row"><b>Tu progreso${u.tD === hoy ? ' de hoy' : ''}</b><b style="color:#2F8A55">${hechas} de ${del.length}</b></div><div class="bar" style="height:10px"><i style="width:${del.length ? Math.round(hechas / del.length * 100) : 0}%;background:#2F8A55"></i></div></div>`;
+  const bloques = groupBy(del, t => t.bloque);
+  bloques.forEach((arr, b) => {
+    h += `<section style="border:1px solid #BFDCCB;border-radius:16px;overflow:hidden;background:#fff"><div style="background:#EAF4EE;padding:12px 14px;display:flex;align-items:center;gap:10px"><span style="font-size:13px;font-weight:700;letter-spacing:.06em;color:#2F6F4A;text-transform:uppercase">${esc(b)}</span><span class="pill" style="background:#fff;color:#2F6F4A">${arr.length} ${arr.length === 1 ? 'ejercicio' : 'ejercicios'}</span></div><div style="padding:10px;display:flex;flex-direction:column;gap:10px">`;
+    arr.forEach(t => { const f = fotoUrl(t.foto);
+      h += `<div style="border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px"><div style="display:flex;gap:12px;align-items:flex-start">
+        <button class="chk ${t.hecho ? 'on' : ''}" data-act="tarea" data-v="${esc(t.id)}" aria-pressed="${t.hecho}" aria-label="Marcar como hecho"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg></button>
+        ${f ? `<img src="${esc(f)}" alt="" loading="lazy" style="width:84px;height:84px;border-radius:12px;object-fit:cover;flex-shrink:0;background:#DDE3EA">` : `<div style="width:84px;height:84px;border-radius:12px;background:#EEF1F5;flex-shrink:0;display:flex;align-items:center;justify-content:center"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#9AA5B4" stroke-width="2" aria-hidden="true"><path d="M6 8v8M18 8v8M3 10v4M21 10v4M6 12h12"/></svg></div>`}
+        <div style="min-width:0"><div style="font-size:15px;font-weight:600;${t.hecho ? 'color:var(--muted)' : ''}">${esc(t.ejercicio)}</div>${t.nota ? `<div class="small" style="margin-top:4px">${esc(t.nota)}</div>` : ''}</div></div>
+        ${t.objetivo ? `<div style="background:#F4F6F8;border-radius:10px;padding:8px 12px;font-size:13px;color:#4A5565">Objetivo: <b style="color:var(--ink)">${esc(t.objetivo)}</b></div>` : ''}</div>`; });
+    h += '</div></section>';
+  });
+  return h;
+}
+async function marcarTarea(id) {
+  const t = (S.tareas || []).find(x => x.id === id); if (!t) return;
+  t.hecho = !t.hecho; rerender();
+  try { const j = await api('tarea', { id, hecho: t.hecho }); if (!j.ok) { t.hecho = !t.hecho; rerender(); toast('No se ha podido guardar.'); } }
+  catch (e) { t.hecho = !t.hecho; rerender(); toast('Sin conexión. Inténtalo de nuevo.'); }
+}
+
 /* ===================== pantalla de jugadora ===================== */
 const ICON = {
   inicio: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', rpe: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   well: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8z"/>',
   ciclo: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', tests: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  tareas: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h7M8 17h5"/>',
   part: '<circle cx="12" cy="12" r="9"/><path d="M12 7l4 3-1.5 5h-5L8 10z"/>', gps: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>'
 };
-const TABS = [['inicio', 'Inicio'], ['rpe', 'RPE'], ['well', 'Wellness'], ['ciclo', 'Ciclo'], ['tests', 'Tests'], ['part', 'Partidos']];
-const VISTAS = { inicio: vInicio, rpe: vRPE, well: vWell, ciclo: vCiclo, tests: vTests, part: vPartidos, gps: vGPS };
-const TIT = { inicio: '', rpe: 'RPE', well: 'Wellness', ciclo: 'Menstruación', tests: 'Tests', part: 'Partidos', gps: 'GPS' };
+const TABS = [['inicio', 'Inicio'], ['rpe', 'RPE'], ['well', 'Wellness'], ['ciclo', 'Ciclo'], ['tests', 'Tests'], ['part', 'Partidos']];  // + Tareas (26/27) o GPS (25/26)
+const VISTAS = { inicio: vInicio, rpe: vRPE, well: vWell, ciclo: vCiclo, tests: vTests, part: vPartidos, gps: vGPS, tareas: vTareas };
+const TIT = { inicio: '', rpe: 'RPE', well: 'Wellness', ciclo: 'Menstruación', tests: 'Tests', part: 'Partidos', gps: 'GPS', tareas: 'Tareas' };
 
 function cuerpoJugadora(name, foto, esStaff) {
-  const tabs = TABS.concat(S.season === '2526' ? [['gps', 'GPS']] : []);
+  const tabs = TABS.concat(S.season === '2526' ? [['gps', 'GPS']] : esStaff ? [] : [['tareas', 'Tareas']]);
   if (!tabs.some(t => t[0] === S.tab)) S.tab = 'inicio';
   const J = filasJugadora(name, S.season);
   const hay2526 = !!S.D['2526'] && !esStaff;
@@ -481,6 +623,7 @@ function render() {
   $('#root').innerHTML = `<div class="wrap"><header class="phead">${c.head}</header><main>${c.body}
     <p class="small">Datos actualizados: ${esc(S.resp.actualizado || '—')}</p>
     <button class="btn" data-act="salir" style="margin-top:20px;align-self:center;font-size:13px">Cerrar sesión (${esc(S.email)})</button></main>
+    ${hojaAnadir()}
     <nav class="tabbar" aria-label="Secciones"><div class="in">${c.tabs.map(([k, l]) => `<button class="${k === S.tab ? 'on' : ''}" data-act="tab" data-v="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${ICON[k]}</svg>${l}</button>`).join('')}</div></nav></div>`;
 }
 
@@ -540,16 +683,20 @@ function sMens() {
   if (!meses.includes(u.mMes)) u.mMes = meses[meses.length - 1]; u.mG = u.mG || 'A';
   const ultima = D.daily.map(d => d.date).sort().pop(); const [y, m] = u.mMes.split('-').map(Number); const nd = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const dias = [...Array(nd)].map((_, i) => `${u.mMes}-${String(i + 1).padStart(2, '0')}`);
-  const con = new Set(D.daily.filter(d => d.mens).map(d => d.name)); const js = jugadorasStaff().filter(j => con.has(j.name));
+  const ADD = S.mensAddStaff || {};
+  const con = new Set(D.daily.filter(d => d.mens).map(d => d.name).concat(Object.keys(ADD))); const js = jugadorasStaff().filter(j => con.has(j.name));
   const A = js.filter(j => j.equipo !== 'B'), B = js.filter(j => j.equipo === 'B'); const lista = u.mG === 'A' ? A : A.concat(B);
   const iM = meses.indexOf(u.mMes);
   let h = `<div class="datenav"><button data-act="mMes" data-v="${meses[iM - 1]}" ${iM <= 0 ? 'disabled' : ''}>‹</button><span style="text-transform:capitalize">${esc(nombreMes(u.mMes))}</span><button data-act="mMes" data-v="${meses[iM + 1]}" ${iM >= meses.length - 1 ? 'disabled' : ''}>›</button></div>`;
+  const hace7 = new Date(Date.now() - 7 * 864e5).toISOString();
+  const recientes = Object.entries(ADD).map(([n, arr]) => [n, arr.filter(x => String(x.reg) >= hace7).map(x => x.dia).sort()]).filter(x => x[1].length);
+  if (recientes.length) h = `<div style="background:#FDF0F0;border:1px solid #F3C4C4;border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.6;color:#7A1D1D"><b>Días añadidos por jugadoras (últimos 7 días):</b><br>${recientes.map(([n, ds]) => `${esc(title(n))} · ${ds.map(fCorta).join(', ')}`).join('<br>')}</div>` + h;
   h += seg('mG', [['A', 'Primer equipo'], ['todas', '+ Filial']], u.mG);
-  h += `<div class="legend"><span><i style="background:#D93A3A"></i>Menstruación</span><span><i style="background:#E9EDF2"></i>Sin menstruación</span><span><i style="box-shadow:inset 0 0 0 1px #CDD4DD"></i>Sin registro</span></div>`;
+  h += `<div class="legend"><span><i style="background:#D93A3A"></i>Menstruación</span><span><i style="box-shadow:inset 0 0 0 2px #D93A3A"></i>Añadido por la jugadora</span><span><i style="background:#E9EDF2"></i>Sin menstruación</span><span><i style="box-shadow:inset 0 0 0 1px #CDD4DD"></i>Sin registro</span></div>`;
   h += `<div class="tablebox" style="padding:6px 0"><table class="mcal"><thead><tr><th class="nm">Jugadora</th>${dias.map(d => { const w = dow(d); return `<th style="${d === ultima ? 'background:#141A22;color:#fff' : (w === 0 || w === 6) ? 'color:var(--acento)' : ''}"><small>${'DLMXJVS'[w]}</small>${+d.slice(8)}</th>`; }).join('')}</tr></thead><tbody>`;
   lista.forEach((j, i) => { if (u.mG !== 'A' && i === A.length && B.length) h += `<tr><td class="nm" colspan="${nd + 1}" style="color:var(--acento);padding-top:10px">Filial (B)</td></tr>`;
-    const mp = mensMapa(D.daily.filter(d => d.name === j.name));
-    h += `<tr><td class="nm" data-act="fichaMens" data-v="${esc(j.name)}" style="cursor:pointer">${esc(title(j.name))}</td>${dias.map(d => { const v = mp[d]; const bg = mensEs(v) ? 'background:#D93A3A' : v === 'No' ? 'background:#E9EDF2' : 'box-shadow:inset 0 0 0 1px #E3E8EE'; return `<td class="c" style="${bg}${d === ultima ? ';outline:2px solid #141A22;outline-offset:-1px' : ''}" title="${esc(title(j.name) + ' · ' + fCorta(d) + ' · ' + (v ? (mensEs(v) ? 'Menstruación' : 'Sin menstruación') : 'Sin registro'))}"></td>`; }).join('')}</tr>`; });
+    const mp = mensMapa(D.daily.filter(d => d.name === j.name)); const ad = new Set((ADD[j.name] || []).map(x => x.dia));
+    h += `<tr><td class="nm" data-act="fichaMens" data-v="${esc(j.name)}" style="cursor:pointer">${esc(title(j.name))}</td>${dias.map(d => { const v = mp[d]; const a = !mensEs(v) && ad.has(d); const bg = mensEs(v) ? 'background:#D93A3A' : a ? 'background:#fff;box-shadow:inset 0 0 0 2px #D93A3A' : v === 'No' ? 'background:#E9EDF2' : 'box-shadow:inset 0 0 0 1px #E3E8EE'; return `<td class="c" style="${bg}${d === ultima ? ';outline:2px solid #141A22;outline-offset:-1px' : ''}" title="${esc(title(j.name) + ' · ' + fCorta(d) + ' · ' + (mensEs(v) ? 'Menstruación' : a ? 'Añadido por la jugadora' : v ? 'Sin menstruación' : 'Sin registro'))}"></td>`; }).join('')}</tr>`; });
   h += `</tbody></table></div><p class="small">Toca el nombre de una jugadora para ver su calendario con cómo se encontraba cada día.</p>`;
   return h;
 }
@@ -656,6 +803,15 @@ document.addEventListener('click', e => {
     case 'rpeMc': case 'wMc': case 'gMc': if (v === 'undefined') return; u[a] = Number(v); return rerender();
     case 'mMes': if (v === 'undefined') return; u[a] = v; return rerender();
     case 'spSel': u.spSel = v || null; return rerender(true);
+    case 'noop': return;
+    case 'addOpen': u.addOpen = true; u.addSel = [...(S.mensAdd || [])]; u.addMes = hoyIso().slice(0, 7); return rerender();
+    case 'addClose': if (e.target !== el) return; u.addOpen = false; return rerender();
+    case 'addDay': { const sset = new Set(u.addSel || []); sset.has(v) ? sset.delete(v) : sset.add(v); u.addSel = [...sset]; return rerender(); }
+    case 'addMes': if (v === 'undefined') return; u.addMes = v; return rerender();
+    case 'addSave': return guardarDias();
+    case 'tarea': return marcarTarea(v);
+    case 'tD': if (v === 'undefined') return; u.tD = v; return rerender(true);
+    case 'gS': u.gS = Number(v); return rerender();
     default: u[a] = v; return rerender();
   }
 });
