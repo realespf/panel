@@ -268,7 +268,7 @@ function datos2526(t) {
       dist: num(r['dist recorrida m']), hsr, spr, acc: (aA != null || aM != null) ? (aA || 0) + (aM || 0) : null, dec: (dA != null || dM != null) ? (dA || 0) + (dM || 0) : null, vmax: num(r['vel max km h']) };
   }).filter(Boolean).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   daily.forEach(d => d.hasGps = d.dist != null);
-  const tests = tabla(t.cmj).map(r => ({ name: nameKey(r['nombre del jugador']), date: toDate(r['fecha']), cmj: num(r['cmj']) })).filter(r => r.name && r.date).sort((a, b) => a.date < b.date ? -1 : 1);
+  const tests = tabla(t.cmj).map(r => ({ name: nameKey(r['nombre del jugador']), date: toDate(r['fecha']), cmj: num(r['cmj']), mc: num(r['mc']), md: r['md'] ? String(r['md']).trim().toUpperCase() : '' })).filter(r => r.name && r.date).sort((a, b) => a.date < b.date ? -1 : 1);
   return { daily, tests, pos: {}, carga: {}, gps: true };
 }
 
@@ -518,13 +518,21 @@ async function guardarDias() {
   u.addBusy = false; rerender();
 }
 
+function contextoFecha(daily, t) {
+  if (t.mc != null) return { mc: t.mc, md: t.md || '' };
+  const mismo = daily.find(d => d.date === t.date && d.mc != null); if (mismo) return { mc: mismo.mc, md: mismo.md };
+  const antes = daily.filter(d => d.date <= t.date && d.mc != null && diasEntre(t.date, d.date) <= 7); const a = antes[antes.length - 1];
+  if (a) return { mc: a.mc, md: '' };
+  const despues = daily.find(d => d.date > t.date && d.mc != null && diasEntre(d.date, t.date) <= 7); return despues ? { mc: despues.mc, md: '' } : { mc: null, md: '' };
+}
 const TESTS = { cmj: { l: 'CMJ', u: 'cm', d: 1, alto: true }, iso: { l: 'Fuerza isométrica', u: 'N', d: 0, alto: true }, rm: { l: 'RM squat', u: 'kg', d: 1, alto: true }, ift: { l: '30-15 IFT', u: 'km/h', d: 1, alto: true }, m40: { l: '40 m', u: 's', d: 2, alto: false } };
 function vTests(J) {
   const keys = (S.season === '2627' ? ['cmj', 'iso', 'rm', 'ift', 'm40'] : ['cmj']).filter(k => J.tests.some(t => t[k] != null));
   if (!keys.length) return '<div class="empty">Sin tests registrados.</div>';
   const u = S.u; if (!keys.includes(u.tK)) u.tK = keys[0];
   const serie = J.tests.filter(t => t[u.tK] != null); const T = TESTS[u.tK];
-  let h = `<div class="card"><div class="row"><h3>${esc(T.l)} (${esc(T.u)})</h3><span class="small">${T.alto ? 'Más alto = mejor' : 'Más bajo = mejor'}</span></div>${lineChart(serie.map(t => ({ v: t[u.tK], l: fCorta(t.date), txt: fmt(t[u.tK], T.d) })), { label: 'Evolución de ' + T.l })}</div>`;
+  let h = `<div class="card"><div class="row"><h3>${esc(T.l)} (${esc(T.u)})</h3><span class="small">${T.alto ? 'Más alto = mejor' : 'Más bajo = mejor'}</span></div>${lineChart(serie.map(t => ({ v: t[u.tK], l: fCorta(t.date), txt: fmt(t[u.tK], T.d) })), { label: 'Evolución de ' + T.l, sel: Math.min(u.tP ?? serie.length - 1, serie.length - 1), act: 'tP' })}${(() => { const t = serie[Math.min(u.tP ?? serie.length - 1, serie.length - 1)]; if (!t) return ''; const ctx = contextoFecha(J.daily, t);
+    return `<div class="row" style="background:#EEF2FD;border-radius:12px;padding:12px 14px"><div style="min-width:0"><b>${esc(fLarga(t.date))}</b><div class="small">${ctx.mc != null ? 'MC ' + ctx.mc : 'Sin MC'}${ctx.md ? ' · ' + esc(ctx.md) : ''}</div></div><b style="font-size:18px;color:var(--acento);white-space:nowrap">${fmt(t[u.tK], T.d)} <span class="small">${esc(T.u)}</span></b></div><p class="small" style="margin:0">Toca un punto de la gráfica para ver su fecha y microciclo.</p>`; })()}</div>`;
   h += `<div class="list">${keys.map(k => { const s = J.tests.filter(t => t[k] != null); const a = s[s.length - 1], b = s[s.length - 2]; const dl = a && b ? a[k] - b[k] : null; const K = TESTS[k];
     const R = S.season === '2627' && S.perfil !== 'staff' ? (S.ranking || {})[k] : null; const MED = ['#E7B416', '#A7B0BA', '#C68642'];
     const rk = R ? `<div style="background:#F7F8FA;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin-top:4px"><span style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#5B6675">TOP 3 DEL EQUIPO</span>
@@ -818,7 +826,7 @@ document.addEventListener('click', e => {
     case 'fichaMens': S.ficha = v; S.tab = 'ciclo'; S.u = {}; return rerender(true);
     case 'fichaTests': S.ficha = v; S.tab = 'tests'; S.u = { tK: u.stK }; return rerender(true);
     case 'cerrarFicha': S.ficha = null; S.u = {}; return rerender(true);
-    case 'wI': case 'swI': case 'gP': u[a] = Number(v); return rerender();
+    case 'wI': case 'swI': case 'gP': case 'tP': u[a] = Number(v); return rerender();
     case 'rpeMc': case 'wMc': case 'gMc': if (v === 'undefined') return; u[a] = Number(v); return rerender();
     case 'mMes': if (v === 'undefined') return; u[a] = v; return rerender();
     case 'spSel': u.spSel = v || null; return rerender(true);
@@ -830,6 +838,7 @@ document.addEventListener('click', e => {
     case 'addSave': return guardarDias();
     case 'tarea': return marcarTarea(v);
     case 'tD': if (v === 'undefined') return; u.tD = v; return rerender(true);
+    case 'tK': u.tK = v; u.tP = null; return rerender();
     case 'gS': u.gS = Number(v); return rerender();
     default: u[a] = v; return rerender();
   }
